@@ -25,6 +25,52 @@ function makeThreads(ids: string[]): ThreadSummary[] {
 }
 
 describe("topbarSessionTabs", () => {
+  it("does not expose hidden automatic Worker threads as ordinary top tabs", () => {
+    const threadsByWorkspace = {
+      w1: [
+        { id: "leader", name: "Leader", updatedAt: 1 },
+        {
+          id: "worker",
+          name: "Worker",
+          updatedAt: 2,
+          autoSession: {
+            sessionPurpose: "team-worker:run-1:worker-1",
+            visibility: "hidden" as const,
+            ownerFeature: "team-control-plane",
+            autoArchive: false,
+            createdBy: "user" as const,
+          },
+        },
+      ],
+    };
+    const withLeader = recordTopbarSessionActivation(
+      createEmptyTopbarSessionWindows(),
+      "w1",
+      "leader",
+      threadsByWorkspace,
+    );
+
+    expect(
+      recordTopbarSessionActivation(withLeader, "w1", "worker", threadsByWorkspace),
+    ).toEqual(withLeader);
+    expect(
+      pruneTopbarSessionWindows(
+        {
+          tabs: [
+            { workspaceId: "w1", threadId: "leader" },
+            { workspaceId: "w1", threadId: "worker" },
+          ],
+          activationOrdinalByTabKey: {
+            "w1::leader": 1,
+            "w1::worker": 2,
+          },
+          nextActivationOrdinal: 2,
+        },
+        threadsByWorkspace,
+      ).tabs,
+    ).toEqual([{ workspaceId: "w1", threadId: "leader" }]);
+  });
+
   it("keeps at most five tabs and never evicts the active one", () => {
     let windows: TopbarSessionWindows = createEmptyTopbarSessionWindows();
     const threadsByWorkspace = {

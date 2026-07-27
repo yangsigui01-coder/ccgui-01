@@ -1,0 +1,31 @@
+.team-participant-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0 0 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.team-participant-strip::-webkit-scrollbar { display: none; }
+.team-participant-strip__summary { display: flex; flex: 0 0 auto; min-width: 118px; flex-direction: column; gap: 2px; padding: 0 4px; }
+.team-participant-strip__summary strong { color: var(--text-primary); font-size: 11px; }
+.team-participant-strip__summary span { color: var(--text-muted); font-size: 9px; text-transform: capitalize; }
+.team-participant-strip__summary span[data-status="running"] { color: #2563eb; }
+.team-participant-strip__summary span[data-status="blocked"],
+.team-participant-strip__summary span[data-status="failed"] { color: #d97706; }
+.team-participant-strip__summary .team-participant-strip__current-session { color: var(--text-primary); font-size: 10px; font-weight: 600; text-transform: none; }
+.team-participant-strip__members { display: flex; align-items: center; gap: 7px; }
+.team-participant-strip__members > button { display: inline-flex; min-width: 0; align-items: center; gap: 7px; padding: 6px 9px; border: 1px solid var(--border-color); border-radius: 999px; color: var(--text-secondary); background: var(--bg-secondary); cursor: pointer; }
+.team-participant-strip__members > button:hover { color: var(--text-primary); border-color: color-mix(in srgb, #2563eb 38%, var(--border-color)); }
+.team-participant-strip__members > button.is-selected { color: var(--text-primary); border: 2px solid #2563eb; padding: 5px 8px; background: color-mix(in srgb, #2563eb 10%, var(--bg-secondary)); box-shadow: 0 0 0 2px color-mix(in srgb, #2563eb 18%, transparent); }
+.team-participant-strip__members > button:disabled { cursor: wait; opacity: .62; }
+.team-participant-strip__avatar { display: grid; width: 25px; height: 25px; place-items: center; border-radius: 50%; color: #1d4ed8; background: color-mix(in srgb, #2563eb 12%, var(--bg-tertiary)); }
+.team-participant-strip__label { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; line-height: 1.1; }
+.team-participant-strip__label strong { max-width: 110px; overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.team-participant-strip__label small { color: var(--text-muted); font-size: 9px; }
+.team-participant-strip__current-badge { border-radius: 999px; padding: 2px 5px; color: #1d4ed8; background: color-mix(in srgb, #2563eb 14%, transparent); font-size: 9px; font-weight: 700; white-space: nowrap; }
+.team-participant-strip__members svg.is-spinning { animation: team-strip-spin 1s linear infinite; }
+@keyframes team-strip-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .team-participant-strip__members svg.is-spinning { animation: none; } }

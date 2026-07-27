@@ -11,6 +11,10 @@ import ArrowUp from 'lucide-react/dist/esm/icons/arrow-up';
 import Square from 'lucide-react/dist/esm/icons/square';
 import Plus from 'lucide-react/dist/esm/icons/plus';
 import WandSparkles from 'lucide-react/dist/esm/icons/wand-sparkles';
+import Check from 'lucide-react/dist/esm/icons/check';
+import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down';
+import LoaderCircle from 'lucide-react/dist/esm/icons/loader-circle';
+import Users from 'lucide-react/dist/esm/icons/users';
 import type { ButtonAreaProps, MemoryReferenceMode, PermissionMode, ReasoningEffort } from './types';
 import { ConfigSelect, ModeSelect, ReasoningSelect } from './selectors';
 import { Button } from '@/components/ui/button';
@@ -24,6 +28,13 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { getTeamControlPlaneSnapshot } from '../../../../services/tauri/teamControlPlane';
+import {
+  clearTeamLaunchIntent,
+  setTeamLaunchIntent,
+  useTeamLaunchIntent,
+} from '../../../team-control-plane/teamLaunchIntentStore';
+import type { ControlPlaneTeam } from '../../../team-control-plane/types';
 
 // Stable no-op callbacks to avoid re-renders when optional handlers are not provided
 const NOOP_MODE = (_mode: PermissionMode) => {};
@@ -99,6 +110,11 @@ export const ButtonArea = ({
     supportsStreamActivityPhaseFx ? streamActivityPhase : 'idle';
 
   const [isToolDockOpen, setIsToolDockOpen] = useState(false);
+  const [isTeamPickerOpen, setIsTeamPickerOpen] = useState(false);
+  const [teamOptions, setTeamOptions] = useState<ControlPlaneTeam[]>([]);
+  const [teamOptionsLoading, setTeamOptionsLoading] = useState(false);
+  const [teamOptionsError, setTeamOptionsError] = useState<string | null>(null);
+  const selectedTeam = useTeamLaunchIntent();
   const toolDockId = useId();
   const buttonAreaRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -198,6 +214,31 @@ export const ButtonArea = ({
   const toolDockToggleLabel = t('chat.toolDockToggle', {
     defaultValue: isToolDockOpen ? '收起工具' : '展开工具',
   });
+  const handleTeamPickerOpenChange = useCallback((open: boolean) => {
+    setIsTeamPickerOpen(open);
+    if (!open) return;
+    setTeamOptionsLoading(true);
+    setTeamOptionsError(null);
+    void getTeamControlPlaneSnapshot()
+      .then((snapshot) => setTeamOptions(snapshot.teams))
+      .catch((error) => {
+        setTeamOptionsError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => setTeamOptionsLoading(false));
+  }, []);
+
+  const handleTeamSelect = useCallback((team: ControlPlaneTeam) => {
+    const leader = team.members.find((member) => member.id === team.leaderMemberId);
+    if (!leader) return;
+    setTeamLaunchIntent({
+      teamId: team.id,
+      teamName: team.name,
+      description: team.description,
+      leaderName: leader.name,
+      memberCount: team.members.length,
+      requestedAt: Date.now(),
+    });
+  }, []);
 
   return (
     <div
@@ -353,6 +394,66 @@ export const ButtonArea = ({
               }
             />
           )}
+          {currentProvider === 'codex' ? (
+            <DropdownMenu open={isTeamPickerOpen} onOpenChange={handleTeamPickerOpenChange}>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className={`selector-button selector-team-button${selectedTeam ? ' is-selected' : ''}`}
+                  aria-label="选择团队"
+                  title={selectedTeam ? `当前团队：${selectedTeam.teamName}` : '选择团队'}
+                >
+                  <Users size={15} aria-hidden />
+                  <span className="selector-button-text">
+                    {selectedTeam?.teamName ?? '团队'}
+                  </span>
+                  <ChevronDown size={12} aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" align="start" className="composer-team-menu">
+                <DropdownMenuItem
+                  className={!selectedTeam ? 'is-selected' : undefined}
+                  onSelect={clearTeamLaunchIntent}
+                >
+                  <span className="composer-team-menu-item-body">
+                    <strong>单人 Codex</strong>
+                    <small>不使用员工团队</small>
+                  </span>
+                  {!selectedTeam ? <Check size={14} aria-hidden /> : null}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                {teamOptionsLoading ? (
+                  <DropdownMenuItem disabled>
+                    <LoaderCircle className="is-spinning" size={14} aria-hidden /> 正在读取团队…
+                  </DropdownMenuItem>
+                ) : null}
+                {teamOptionsError ? (
+                  <DropdownMenuItem disabled>团队读取失败</DropdownMenuItem>
+                ) : null}
+                {!teamOptionsLoading && !teamOptionsError && teamOptions.length === 0 ? (
+                  <DropdownMenuItem disabled>还没有可用团队</DropdownMenuItem>
+                ) : null}
+                {teamOptions.map((team) => {
+                  const hasLeader = Boolean(team.leaderMemberId);
+                  const isSelected = selectedTeam?.teamId === team.id;
+                  return (
+                    <DropdownMenuItem
+                      key={team.id}
+                      disabled={!hasLeader}
+                      className={isSelected ? 'is-selected' : undefined}
+                      onSelect={() => handleTeamSelect(team)}
+                    >
+                      <span className="composer-team-menu-item-body">
+                        <strong>{team.name}</strong>
+                        <small>{hasLeader ? `${team.members.length} 名成员` : '尚未设置 Leader'}</small>
+                      </span>
+                      {isSelected ? <Check size={14} aria-hidden /> : null}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
         </div>
 
         <div className="button-area-right">

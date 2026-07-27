@@ -233,6 +233,7 @@ impl WorkspaceSession {
 
         self.resume_pending_turns.lock().await.clear();
         self.background_thread_callbacks.lock().await.clear();
+        self.mirrored_background_thread_ids.lock().await.clear();
         let total_pending_request_count = pending_count.saturating_add(timed_out_count);
         let runtime_work_active = if let Some(runtime_manager) = self.runtime_manager() {
             runtime_manager
@@ -631,7 +632,7 @@ async fn runtime_end_from_stdout_close(
     (reason_code, message, None, None)
 }
 
-async fn emit_workspace_event<E: EventSink>(
+pub(super) async fn emit_workspace_event<E: EventSink>(
     session: &Arc<WorkspaceSession>,
     event_sink: &E,
     workspace_id: &str,
@@ -646,7 +647,19 @@ async fn emit_workspace_event<E: EventSink>(
             sent_to_background = true;
         }
     }
-    if !sent_to_background {
+    let mirror_to_visible_ui = if sent_to_background {
+        match thread_id.as_deref() {
+            Some(thread_id) => session
+                .mirrored_background_thread_ids
+                .lock()
+                .await
+                .contains(thread_id),
+            None => false,
+        }
+    } else {
+        false
+    };
+    if !sent_to_background || mirror_to_visible_ui {
         let events = {
             let mut throttle = session.snapshot_throttle.lock().await;
             throttle.filter_event(workspace_id, value)

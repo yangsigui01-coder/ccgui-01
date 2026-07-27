@@ -40,6 +40,7 @@ const sidebar = {
     pluginMarket: "Plugin Market",
     plugins: "Market",
     extensions: "Extensions",
+    teamControlPlane: "Employee teams",
     specHub: "Spec Hub",
     comingSoon: "Coming Soon",
     comingSoonMessage: "This feature is under development, stay tuned",

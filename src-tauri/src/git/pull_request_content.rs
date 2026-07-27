@@ -390,6 +390,7 @@ mod tests {
             semantic_navigation_runtime: crate::code_intel_lsp::SemanticNavigationRuntime::default(
             ),
             engine_manager: crate::engine::EngineManager::new(),
+            team_control_plane: crate::team_control_plane::shared_manager(&data_dir),
         }
     }
 

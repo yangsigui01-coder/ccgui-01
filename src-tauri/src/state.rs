@@ -44,6 +44,7 @@ pub(crate) struct AppState {
     pub(crate) renderer_heartbeats: Mutex<crate::renderer_stability::RendererHeartbeatStore>,
     pub(crate) semantic_navigation_runtime: crate::code_intel_lsp::SemanticNavigationRuntime,
     pub(crate) engine_manager: EngineManager,
+    pub(crate) team_control_plane: Arc<crate::team_control_plane::TeamControlPlane>,
 }
 
 impl AppState {
@@ -132,6 +133,7 @@ impl AppState {
             eprintln!("[proxy] failed to apply persisted proxy settings: {error}");
         }
         let runtime_manager = Arc::new(crate::runtime::RuntimeManager::new(&data_dir));
+        let team_control_plane = crate::team_control_plane::shared_manager(&data_dir);
         runtime_manager.orphan_sweep_on_startup(app_settings.runtime_orphan_sweep_on_launch);
         let engine_manager = EngineManager::new();
         let claude_resume_diagnostics_runtime = Arc::clone(&runtime_manager);
@@ -179,6 +181,7 @@ impl AppState {
                 crate::code_intel_lsp::cache_root_for_channel(&data_dir, cfg!(debug_assertions)),
             ),
             engine_manager,
+            team_control_plane,
         }
     }
 }

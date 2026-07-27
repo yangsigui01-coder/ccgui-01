@@ -335,6 +335,53 @@
   transform: none;
 }
 
+.button-area-primary-row .selector-team-button.is-selected {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--input-focus-border, #2563eb) 12%, transparent);
+}
+
+.button-area-primary-row .selector-team-button .selector-button-text {
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.composer-team-menu {
+  min-width: 230px;
+  max-width: min(320px, calc(100vw - 24px));
+}
+
+.composer-team-menu [role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.composer-team-menu [role="menuitem"].is-selected {
+  background: color-mix(in srgb, var(--accent-primary, #2563eb) 11%, transparent);
+}
+
+.composer-team-menu-item-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.composer-team-menu-item-body strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-team-menu-item-body small {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
 .button-area-primary-row .selector-button.selector-tool-dock-toggle,
 .button-area-primary-row .selector-button.selector-provider-button,
 .button-area-primary-row .selector-button.selector-shortcut-button,

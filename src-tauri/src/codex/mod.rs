@@ -31,14 +31,13 @@ pub(crate) mod thread_mode_state;
 use self::args::resolve_workspace_codex_args;
 use self::commit_message::{build_commit_message_prompt, combine_repository_diff_sections};
 pub(crate) use self::doctor::{
-    run_claude_doctor_with_settings, run_codex_doctor_with_settings,
-    run_kimi_doctor_with_settings,
+    run_claude_doctor_with_settings, run_codex_doctor_with_settings, run_kimi_doctor_with_settings,
 };
 pub(crate) use self::home::{resolve_default_codex_home, resolve_workspace_codex_home};
 pub(crate) use self::installer::{
-    build_cli_install_plan_with_backend, resolve_cli_version_status, run_cli_installer_with_progress,
-    CliInstallAction, CliInstallBackend, CliInstallEngine, CliInstallProgressEvent,
-    CliInstallStrategy, CliVersionStatus,
+    build_cli_install_plan_with_backend, resolve_cli_version_status,
+    run_cli_installer_with_progress, CliInstallAction, CliInstallBackend, CliInstallEngine,
+    CliInstallProgressEvent, CliInstallStrategy, CliVersionStatus,
 };
 use self::mcp_config::{
     list_global_mcp_servers as list_global_mcp_servers_impl,
@@ -50,7 +49,8 @@ use self::provider_fork::{
 };
 use self::provider_profile::{resolve_codex_provider_profile, CODEX_DISK_PROVIDER_PROFILE_ID};
 use self::run_metadata::{extract_json_value, sanitize_run_worktree_name};
-use self::thread_listing::{build_unified_codex_thread_page, resolve_workspace_fallback_model};
+use self::thread_listing::build_unified_codex_thread_page;
+pub(crate) use self::thread_listing::resolve_workspace_fallback_model;
 use crate::backend::app_server::{
     spawn_workspace_session_inner_with_settings, CodexAppServerLaunchOptions,
 };
@@ -223,7 +223,7 @@ use self::start_thread_retry::{
     run_start_thread_with_retry_and_recovery_probe,
 };
 pub(crate) use self::start_thread_retry::{
-    start_thread_with_runtime_retry, start_thread_with_runtime_retry_for_provider,
+    start_thread_with_runtime_retry, start_thread_with_runtime_retry_for_provider_and_config,
 };
 
 const DELETE_ARCHIVE_TIMEOUT_MS: u64 = 2_000;
@@ -642,10 +642,16 @@ pub(crate) async fn start_thread(
     let resolved_model = resolve_workspace_fallback_model(&state, &workspace_id).await;
     let normalized_provider_profile_id =
         codex_core::normalize_provider_profile_id(provider_profile_id.as_deref());
-    let response = start_thread_with_runtime_retry_for_provider(
+    let thread_config = crate::team_control_plane::team_thread_runtime_config(
+        auto_session
+            .as_ref()
+            .map(|metadata| metadata.session_purpose.as_str()),
+    );
+    let response = start_thread_with_runtime_retry_for_provider_and_config(
         &workspace_id,
         resolved_model,
         Some(normalized_provider_profile_id.clone()),
+        thread_config,
         &state,
         &app,
     )

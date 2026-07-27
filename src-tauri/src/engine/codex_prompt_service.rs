@@ -25,14 +25,20 @@ pub(crate) fn normalize_custom_spec_root(custom_spec_root: Option<&str>) -> Opti
 struct BackgroundCallbackGuard {
     session: std::sync::Arc<WorkspaceSession>,
     thread_id: String,
+    mirror_events: bool,
     active: bool,
 }
 
 impl BackgroundCallbackGuard {
-    fn new(session: std::sync::Arc<WorkspaceSession>, thread_id: String) -> Self {
+    fn new(
+        session: std::sync::Arc<WorkspaceSession>,
+        thread_id: String,
+        mirror_events: bool,
+    ) -> Self {
         Self {
             session,
             thread_id,
+            mirror_events,
             active: true,
         }
     }
@@ -44,6 +50,12 @@ impl BackgroundCallbackGuard {
         self.active = false;
         let mut callbacks = self.session.background_thread_callbacks.lock().await;
         callbacks.remove(&self.thread_id);
+        drop(callbacks);
+        if self.mirror_events {
+            self.session
+                .set_background_thread_event_mirroring(&self.thread_id, false)
+                .await;
+        }
     }
 }
 
@@ -113,6 +125,30 @@ fn collect_agent_message_texts(value: &Value, output: &mut Vec<String>) {
         }
         _ => {}
     }
+}
+
+fn build_internal_collaboration_mode(
+    instructions: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Option<Value> {
+    let model = model.map(str::trim).filter(|value| !value.is_empty())?;
+    let mut settings = serde_json::Map::new();
+    settings.insert(
+        "developer_instructions".to_string(),
+        Value::String(instructions.to_string()),
+    );
+    settings.insert("model".to_string(), Value::String(model.to_string()));
+    if let Some(effort) = effort.map(str::trim).filter(|value| !value.is_empty()) {
+        settings.insert(
+            "reasoning_effort".to_string(),
+            Value::String(effort.to_string()),
+        );
+    }
+    Some(json!({
+        "mode": "default",
+        "settings": Value::Object(settings),
+    }))
 }
 
 fn extract_agent_message_collection_text(value: &Value) -> Option<String> {
@@ -303,7 +339,7 @@ pub(crate) async fn run_codex_prompt_sync(
         callbacks.insert(helper_thread_id.clone(), tx);
     }
     let mut callback_guard =
-        BackgroundCallbackGuard::new(session.clone(), helper_thread_id.clone());
+        BackgroundCallbackGuard::new(session.clone(), helper_thread_id.clone(), false);
 
     let access_mode = access_mode.unwrap_or_else(|| "read-only".to_string());
     let mut writable_roots = vec![session.entry.path.clone()];
@@ -421,10 +457,173 @@ pub(crate) async fn run_codex_prompt_sync(
     Ok(trimmed)
 }
 
+/// Run a Codex turn on an existing, user-addressable thread and wait for the
+/// final assistant text. Unlike `run_codex_prompt_sync`, this keeps the thread
+/// alive and visible so TeamRun participants can return to their own history.
+pub(crate) async fn run_codex_prompt_on_thread_sync(
+    workspace_id: &str,
+    thread_id: &str,
+    text: &str,
+    internal_instructions: Option<&str>,
+    model: Option<String>,
+    effort: Option<String>,
+    access_mode: Option<String>,
+    response_timeout: Duration,
+    app: &AppHandle,
+    state: &AppState,
+) -> Result<String, String> {
+    crate::codex::ensure_codex_session(workspace_id, state, app).await?;
+    let session = {
+        let sessions = state.sessions.lock().await;
+        sessions
+            .get(workspace_id)
+            .ok_or("workspace not connected")?
+            .clone()
+    };
+    // Team participants can outlive a Workspace App Server process. Reattach
+    // the persisted Codex thread before issuing the background turn.
+    crate::shared::codex_core::confirm_thread_ready_after_start_core(
+        &state.sessions,
+        workspace_id.to_string(),
+        None,
+        thread_id.to_string(),
+    )
+    .await?;
+    let mut effective_model = model.and_then(|value| {
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    });
+    if effective_model.is_none() {
+        effective_model = crate::codex::resolve_workspace_fallback_model(state, workspace_id).await;
+    }
+
+    let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
+    {
+        let mut callbacks = session.background_thread_callbacks.lock().await;
+        if callbacks.contains_key(thread_id) {
+            return Err(format!("Thread is already running: {thread_id}"));
+        }
+        callbacks.insert(thread_id.to_string(), tx);
+    }
+    session
+        .set_background_thread_event_mirroring(thread_id, true)
+        .await;
+    let mut callback_guard =
+        BackgroundCallbackGuard::new(session.clone(), thread_id.to_string(), true);
+
+    let sandbox_policy = match access_mode.as_deref().unwrap_or("read-only") {
+        "full-access" => json!({ "type": "dangerFullAccess" }),
+        "current" => json!({
+            "type": "workspaceWrite",
+            "writableRoots": [session.entry.path.clone()],
+            "networkAccess": true
+        }),
+        _ => json!({ "type": "readOnly" }),
+    };
+    let collaboration_mode = internal_instructions
+        .filter(|instructions| {
+            session.collaboration_mode_supported() && !instructions.trim().is_empty()
+        })
+        .and_then(|instructions| {
+            build_internal_collaboration_mode(
+                instructions,
+                effective_model.as_deref(),
+                effort.as_deref(),
+            )
+        });
+    let input_text = match internal_instructions {
+        Some(instructions) if !instructions.trim().is_empty() && collaboration_mode.is_none() => {
+            format!("{instructions}\n\nUser request:\n{text}")
+        }
+        _ => text.to_string(),
+    };
+    let mut turn_params = json!({
+        "threadId": thread_id,
+        "input": [{ "type": "text", "text": input_text }],
+        "cwd": session.entry.path,
+        "approvalPolicy": "never",
+        "sandboxPolicy": sandbox_policy,
+        "model": effective_model,
+        "effort": effort,
+    });
+    if let Some(collaboration_mode) = collaboration_mode {
+        turn_params["collaborationMode"] = collaboration_mode;
+    }
+    let turn_result = session.send_request("turn/start", turn_params).await;
+
+    let turn_result = match turn_result {
+        Ok(result) => result,
+        Err(error) => {
+            callback_guard.cleanup().await;
+            return Err(error);
+        }
+    };
+    if turn_result.get("error").is_some() {
+        callback_guard.cleanup().await;
+        return Err(extract_error_message(
+            turn_result.get("error"),
+            "Unknown error starting Codex team turn",
+        ));
+    }
+
+    let mut response_text = String::new();
+    let collect_result = timeout(response_timeout, async {
+        while let Some(event) = rx.recv().await {
+            let method = event.get("method").and_then(|m| m.as_str()).unwrap_or("");
+            if let Some(delta) = extract_codex_text_delta(&event) {
+                response_text.push_str(&delta);
+                continue;
+            }
+            match method {
+                "item/updated" | "item/completed" => {
+                    if let Some(snapshot_text) = extract_agent_message_snapshot_text(&event) {
+                        response_text = snapshot_text;
+                    }
+                }
+                "turn/completed" => {
+                    if response_text.trim().is_empty() {
+                        if let Some(result_text) = extract_turn_completed_text(&event) {
+                            response_text = result_text;
+                        }
+                    }
+                    break;
+                }
+                "turn/error" => {
+                    return Err(extract_error_message(
+                        event.get("params").and_then(|params| params.get("error")),
+                        "Unknown Codex team turn error",
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    })
+    .await;
+    callback_guard.cleanup().await;
+
+    match collect_result {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => return Err(error),
+        Err(_) => {
+            return Err(format!(
+                "Timeout waiting for Codex team response after {} seconds",
+                response_timeout.as_secs()
+            ))
+        }
+    }
+    let trimmed = response_text.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Codex team participant returned an empty response".to_string());
+    }
+    Ok(trimmed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        extract_agent_message_snapshot_text, extract_codex_text_delta, extract_turn_completed_text,
+        build_internal_collaboration_mode, extract_agent_message_snapshot_text,
+        extract_codex_text_delta, extract_turn_completed_text,
     };
     use serde_json::json;
 
@@ -655,5 +854,23 @@ mod tests {
         });
 
         assert_eq!(extract_turn_completed_text(&event), None);
+    }
+
+    #[test]
+    fn internal_collaboration_mode_is_disabled_without_a_model() {
+        assert!(build_internal_collaboration_mode("Leader policy", None, None).is_none());
+    }
+
+    #[test]
+    fn internal_collaboration_mode_contains_required_model() {
+        let payload = build_internal_collaboration_mode("Leader policy", Some("gpt-5.6-sol"), None)
+            .expect("model-backed collaboration mode");
+
+        assert_eq!(
+            payload["settings"]["developer_instructions"],
+            "Leader policy"
+        );
+        assert_eq!(payload["settings"]["model"], "gpt-5.6-sol");
+        assert!(payload["settings"].get("reasoning_effort").is_none());
     }
 }

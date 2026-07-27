@@ -72,6 +72,7 @@ mod state {
         pub(crate) settings_path: PathBuf,
         pub(crate) runtime_manager: Arc<RuntimeManager>,
         pub(crate) engine_manager: EngineManager,
+        pub(crate) team_control_plane: Arc<crate::team_control_plane::TeamControlPlane>,
     }
 
     impl AppState {
@@ -141,6 +142,8 @@ mod shared;
 mod skills;
 #[path = "../storage.rs"]
 mod storage;
+#[path = "../team_control_plane/mod.rs"]
+mod team_control_plane;
 #[path = "../text_encoding.rs"]
 mod text_encoding;
 #[allow(dead_code)]
@@ -172,6 +175,42 @@ mod codex {
         _app: &tauri::AppHandle,
     ) -> Result<(), String> {
         Err("runtime control commands are unavailable in daemon mode".to_string())
+    }
+    pub(crate) async fn resolve_workspace_fallback_model(
+        state: &crate::state::AppState,
+        workspace_id: &str,
+    ) -> Option<String> {
+        let response = crate::shared::codex_core::model_list_core(
+            &state.sessions,
+            workspace_id.to_string(),
+        )
+        .await
+        .ok()?;
+        let entries = response
+            .get("result")
+            .and_then(|result| result.get("data"))
+            .or_else(|| response.get("data"))
+            .and_then(serde_json::Value::as_array)?;
+        let model_from_entry = |entry: &serde_json::Value| {
+            entry
+                .get("model")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| entry.get("id").and_then(serde_json::Value::as_str))
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+                .map(ToString::to_string)
+        };
+        entries
+            .iter()
+            .find(|entry| {
+                entry
+                    .get("isDefault")
+                    .or_else(|| entry.get("is_default"))
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false)
+            })
+            .and_then(model_from_entry)
+            .or_else(|| entries.iter().find_map(model_from_entry))
     }
     pub(crate) mod args {
         pub(crate) use crate::codex_args::*;
@@ -445,6 +484,7 @@ struct DaemonState {
     engine_manager: engine::EngineManager,
     active_engine: Mutex<engine::EngineType>,
     runtime_manager: Arc<runtime::RuntimeManager>,
+    team_control_plane: Arc<team_control_plane::TeamControlPlane>,
 }
 
 fn default_data_dir() -> PathBuf {
@@ -827,6 +867,117 @@ async fn handle_rpc_request(
 ) -> Result<Value, String> {
     match method {
         "ping" => Ok(json!({ "ok": true })),
+        "team_control_plane_snapshot" => {
+            let snapshot = state.team_control_plane.snapshot()?;
+            serde_json::to_value(snapshot).map_err(|err| err.to_string())
+        }
+        "team_create" => {
+            let input = serde_json::from_value(
+                params
+                    .get("input")
+                    .cloned()
+                    .ok_or_else(|| "Missing input".to_string())?,
+            )
+            .map_err(|error| format!("Invalid team input: {error}"))?;
+            let snapshot = state.team_control_plane.create_team(input)?;
+            serde_json::to_value(snapshot).map_err(|err| err.to_string())
+        }
+        "team_delete" => {
+            let team_id = parse_string(&params, "teamId")?;
+            let snapshot = state.team_control_plane.delete_team(&team_id)?;
+            serde_json::to_value(snapshot).map_err(|err| err.to_string())
+        }
+        "team_member_add" => {
+            let team_id = parse_string(&params, "teamId")?;
+            let input = serde_json::from_value(
+                params
+                    .get("input")
+                    .cloned()
+                    .ok_or_else(|| "Missing input".to_string())?,
+            )
+            .map_err(|error| format!("Invalid team member input: {error}"))?;
+            let snapshot = state.team_control_plane.add_member(&team_id, input)?;
+            serde_json::to_value(snapshot).map_err(|err| err.to_string())
+        }
+        "team_leader_set" => {
+            let team_id = parse_string(&params, "teamId")?;
+            let input = serde_json::from_value(
+                params
+                    .get("input")
+                    .cloned()
+                    .ok_or_else(|| "Missing input".to_string())?,
+            )
+            .map_err(|error| format!("Invalid team leader input: {error}"))?;
+            let snapshot = state.team_control_plane.set_leader(&team_id, input)?;
+            serde_json::to_value(snapshot).map_err(|err| err.to_string())
+        }
+        "team_run_start" => {
+            let team_id = parse_string(&params, "teamId")?;
+            let leader_thread_id = parse_string(&params, "leaderThreadId")?;
+            let input = serde_json::from_value(
+                params
+                    .get("input")
+                    .cloned()
+                    .ok_or_else(|| "Missing input".to_string())?,
+            )
+            .map_err(|error| format!("Invalid team run input: {error}"))?;
+            let (snapshot, run_id) = state
+                .team_control_plane
+                .start_run(&team_id, input, leader_thread_id)?;
+            serde_json::to_value(json!({ "snapshot": snapshot, "runId": run_id }))
+                .map_err(|err| err.to_string())
+        }
+        "team_run_participant_bind" => {
+            let run_id = parse_string(&params, "runId")?;
+            let participant_id = parse_string(&params, "participantId")?;
+            let thread_id = parse_string(&params, "threadId")?;
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let snapshot = state.team_control_plane.bind_participant_thread(
+                &run_id,
+                &participant_id,
+                thread_id,
+                session_id,
+            )?;
+            serde_json::to_value(snapshot).map_err(|err| err.to_string())
+        }
+        "team_member_remove" => {
+            let team_id = parse_string(&params, "teamId")?;
+            let member_id = parse_string(&params, "memberId")?;
+            let snapshot = state
+                .team_control_plane
+                .remove_member(&team_id, &member_id)?;
+            serde_json::to_value(snapshot).map_err(|err| err.to_string())
+        }
+        "team_task_create" => {
+            let team_id = parse_string(&params, "teamId")?;
+            let input = serde_json::from_value(
+                params
+                    .get("input")
+                    .cloned()
+                    .ok_or_else(|| "Missing input".to_string())?,
+            )
+            .map_err(|error| format!("Invalid team task input: {error}"))?;
+            let snapshot = state.team_control_plane.create_task(&team_id, input)?;
+            serde_json::to_value(snapshot).map_err(|err| err.to_string())
+        }
+        "team_task_transition" => {
+            let team_id = parse_string(&params, "teamId")?;
+            let task_id = parse_string(&params, "taskId")?;
+            let input = serde_json::from_value(
+                params
+                    .get("input")
+                    .cloned()
+                    .ok_or_else(|| "Missing input".to_string())?,
+            )
+            .map_err(|error| format!("Invalid team task transition input: {error}"))?;
+            let snapshot = state
+                .team_control_plane
+                .transition_task(&team_id, &task_id, input)?;
+            serde_json::to_value(snapshot).map_err(|err| err.to_string())
+        }
         "list_workspaces" => {
             let workspaces = state.list_workspaces().await;
             serde_json::to_value(workspaces).map_err(|err| err.to_string())

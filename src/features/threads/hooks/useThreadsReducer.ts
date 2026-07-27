@@ -458,6 +458,42 @@ export function threadReducer(state: ThreadState, action: ThreadAction): ThreadS
       };
     }
     case "ensureThread": {
+      if (action.autoSession?.visibility === "hidden") {
+        const list = state.threadsByWorkspace[action.workspaceId] ?? [];
+        const nextList = list.filter((thread) => thread.id !== action.threadId);
+        const hiddenForWorkspace =
+          state.hiddenThreadIdsByWorkspace[action.workspaceId] ?? {};
+        const currentStatus = state.threadStatusById[action.threadId];
+        const alreadyHidden = hiddenForWorkspace[action.threadId] === true;
+        const alreadyAbsent = nextList.length === list.length;
+        if (alreadyHidden && alreadyAbsent && currentStatus) {
+          return state;
+        }
+        return {
+          ...state,
+          hiddenThreadIdsByWorkspace: alreadyHidden
+            ? state.hiddenThreadIdsByWorkspace
+            : {
+                ...state.hiddenThreadIdsByWorkspace,
+                [action.workspaceId]: {
+                  ...hiddenForWorkspace,
+                  [action.threadId]: true,
+                },
+              },
+          threadsByWorkspace: alreadyAbsent
+            ? state.threadsByWorkspace
+            : {
+                ...state.threadsByWorkspace,
+                [action.workspaceId]: nextList,
+              },
+          threadStatusById: currentStatus
+            ? state.threadStatusById
+            : {
+                ...state.threadStatusById,
+                [action.threadId]: withThreadStatusDefaults(),
+              },
+        };
+      }
       const hidden =
         state.hiddenThreadIdsByWorkspace[action.workspaceId]?.[action.threadId] ??
         false;
@@ -2353,9 +2389,13 @@ export function threadReducer(state: ThreadState, action: ThreadAction): ThreadS
       };
     case "setThreads": {
       const hidden = state.hiddenThreadIdsByWorkspace[action.workspaceId] ?? {};
-      const isHiddenAutomaticThread = (thread: ThreadSummary) =>
-        thread.autoSession?.visibility === "hidden";
       const existingThreads = state.threadsByWorkspace[action.workspaceId] ?? [];
+      const existingThreadById = new Map(
+        existingThreads.map((thread) => [thread.id, thread]),
+      );
+      const isHiddenAutomaticThread = (thread: ThreadSummary) =>
+        (thread.autoSession ?? existingThreadById.get(thread.id)?.autoSession)
+          ?.visibility === "hidden";
       const now = Date.now();
       const promotedPendingAliases = new Set(
         existingThreads.flatMap((thread) =>
@@ -2372,9 +2412,6 @@ export function threadReducer(state: ThreadState, action: ThreadAction): ThreadS
       );
       // BUG FIX: Preserve engineSource and other info from existing threads when merging
       // This prevents loss of explicitly set engine types (e.g., Claude) when refreshing thread list
-      const existingThreadById = new Map(
-        existingThreads.map((thread) => [thread.id, thread]),
-      );
       const newThreadIds = new Set(incomingThreads.map((thread) => thread.id));
       const hasPendingThreadAnchor = (threadId: string) => {
         const hasActiveTurn = (state.activeTurnIdByThread[threadId] ?? null) !== null;

@@ -417,9 +417,12 @@ fn get_builtin_kimi_models() -> Vec<ModelInfo> {
         ModelInfo::new("kimi-code/kimi-for-coding", "Kimi for Coding")
             .with_provider("kimi")
             .with_source("builtin"),
-        ModelInfo::new("kimi-code/kimi-for-coding-highspeed", "Kimi for Coding (Highspeed)")
-            .with_provider("kimi")
-            .with_source("builtin"),
+        ModelInfo::new(
+            "kimi-code/kimi-for-coding-highspeed",
+            "Kimi for Coding (Highspeed)",
+        )
+        .with_provider("kimi")
+        .with_source("builtin"),
     ]
 }
 
@@ -1190,8 +1193,16 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_engine_type_supports_opencode() {
-        let resolved =
-            resolve_engine_type(Some("opencode"), Some("claude"), None, None, None, None, None).await;
+        let resolved = resolve_engine_type(
+            Some("opencode"),
+            Some("claude"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
         assert_eq!(resolved, EngineType::OpenCode);
     }
 

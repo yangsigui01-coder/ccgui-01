@@ -107,4 +107,5 @@ describe("HomeChat interactions", () => {
 
     expect(screen.getByText("No projects found")).toBeTruthy();
   });
+
 });

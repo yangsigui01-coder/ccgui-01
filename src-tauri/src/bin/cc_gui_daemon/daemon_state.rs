@@ -187,6 +187,7 @@ impl DaemonState {
             eprintln!("[proxy] failed to apply persisted proxy settings: {error}");
         }
         let runtime_manager = Arc::new(crate::runtime::RuntimeManager::new(&config.data_dir));
+        let team_control_plane = crate::team_control_plane::shared_manager(&config.data_dir);
         runtime_manager.orphan_sweep_on_startup(app_settings.runtime_orphan_sweep_on_launch);
         Self {
             data_dir: config.data_dir.clone(),
@@ -202,6 +203,7 @@ impl DaemonState {
             engine_manager: engine::EngineManager::new(),
             active_engine: Mutex::new(active_engine),
             runtime_manager,
+            team_control_plane,
         }
     }
 
@@ -2281,10 +2283,23 @@ impl DaemonState {
         provider_profile_id: Option<String>,
     ) -> Result<Value, String> {
         let _provider_profile_id = normalize_daemon_disk_provider_profile(provider_profile_id)?;
+        let thread_config = crate::team_control_plane::team_thread_runtime_config(
+            auto_session
+                .as_ref()
+                .map(|metadata| metadata.session_purpose.as_str()),
+        );
         let response = run_daemon_disk_start_thread_with_readiness(
             &workspace_id,
             || self.ensure_codex_session_for_workspace(&workspace_id),
-            || codex_core::start_thread_core(&self.sessions, workspace_id.clone(), None, None),
+            || {
+                codex_core::start_thread_core_with_config(
+                    &self.sessions,
+                    workspace_id.clone(),
+                    None,
+                    None,
+                    thread_config.clone(),
+                )
+            },
             |thread_id| {
                 codex_core::confirm_thread_ready_after_start_core(
                     &self.sessions,

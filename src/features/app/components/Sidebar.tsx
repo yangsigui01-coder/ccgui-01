@@ -83,6 +83,10 @@ import RefreshCw from "lucide-react/dist/esm/icons/refresh-cw";
 import Pencil from "lucide-react/dist/esm/icons/pencil";
 import Store from "lucide-react/dist/esm/icons/store";
 import Trash2 from "lucide-react/dist/esm/icons/trash-2";
+import Users from "lucide-react/dist/esm/icons/users";
+import { TeamControlPlanePanel } from "../../team-control-plane/components/TeamControlPlanePanel";
+import { setTeamLaunchIntent } from "../../team-control-plane/teamLaunchIntentStore";
+import type { ControlPlaneTeam } from "../../team-control-plane/types";
 import {
   getWorkspaceSidebarAlias,
   getWorkspaceSidebarLabel,
@@ -459,6 +463,24 @@ function SidebarImpl({
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [isSearchOpen] = useState(false);
   const [isSettingsMenuOpen, setIsSettingsMenuOpen] = useState(false);
+  const [teamControlPlaneOpen, setTeamControlPlaneOpen] = useState(false);
+  const handleLaunchTeam = useCallback(
+    (team: ControlPlaneTeam) => {
+      const leader = team.members.find((member) => member.id === team.leaderMemberId);
+      if (!leader) return;
+      setTeamLaunchIntent({
+        teamId: team.id,
+        teamName: team.name,
+        description: team.description,
+        leaderName: leader.name,
+        memberCount: team.members.length,
+        requestedAt: Date.now(),
+      });
+      setTeamControlPlaneOpen(false);
+      onOpenHomeChat();
+    },
+    [onOpenHomeChat],
+  );
   const settingsMenuRef = useRef<HTMLDivElement>(null);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const { collapsedGroups, toggleGroupCollapse, replaceCollapsedGroups } =
@@ -2062,6 +2084,19 @@ function SidebarImpl({
               <Blocks className="sidebar-primary-nav-icon" aria-hidden size={20} strokeWidth={1.8} />
               <span className="sidebar-primary-nav-text">{t("sidebar.extensions")}</span>
             </button>
+            <button
+              type="button"
+              className="sidebar-primary-nav-item sidebar-primary-nav-subitem"
+              onClick={() => setTeamControlPlaneOpen(true)}
+              title={t("sidebar.teamControlPlane", { defaultValue: "员工团队" })}
+              aria-label={t("sidebar.teamControlPlane", { defaultValue: "员工团队" })}
+              data-tauri-drag-region="false"
+            >
+              <Users className="sidebar-primary-nav-icon" aria-hidden size={20} strokeWidth={1.8} />
+              <span className="sidebar-primary-nav-text">
+                {t("sidebar.teamControlPlane", { defaultValue: "员工团队" })}
+              </span>
+            </button>
             {showPrimaryNavGlobalSearch ? (
               <button
                 type="button"
@@ -2228,6 +2263,12 @@ function SidebarImpl({
           menu={sidebarContextMenuState}
           onClose={closeSidebarContextMenu}
           className="renderer-context-menu sidebar-renderer-context-menu"
+        />
+      ) : null}
+      {teamControlPlaneOpen ? (
+        <TeamControlPlanePanel
+          onClose={() => setTeamControlPlaneOpen(false)}
+          onLaunchTeam={handleLaunchTeam}
         />
       ) : null}
     </aside>

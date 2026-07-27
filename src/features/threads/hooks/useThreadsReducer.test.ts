@@ -189,6 +189,78 @@ describe("threadReducer", () => {
     });
   });
 
+  it("keeps a hidden automatic thread out of the visible list when refresh metadata is incomplete", () => {
+    const hiddenWorker = threadReducer(initialState, {
+      type: "ensureThread",
+      workspaceId: "ws-1",
+      threadId: "worker-thread",
+      engine: "codex",
+      autoSession: {
+        sessionPurpose: "team-worker:run-1:worker-1",
+        visibility: "hidden",
+        ownerFeature: "team-control-plane",
+        autoArchive: false,
+        createdBy: "user",
+      },
+    });
+
+    expect(hiddenWorker.threadsByWorkspace["ws-1"] ?? []).toEqual([]);
+    expect(hiddenWorker.hiddenThreadIdsByWorkspace["ws-1"]).toEqual({
+      "worker-thread": true,
+    });
+    expect(hiddenWorker.threadStatusById["worker-thread"]?.isProcessing).toBe(false);
+
+    const refreshed = threadReducer(hiddenWorker, {
+      type: "setThreads",
+      workspaceId: "ws-1",
+      threads: [
+        {
+          id: "worker-thread",
+          name: "Worker transcript",
+          updatedAt: 20,
+          engineSource: "codex",
+          threadKind: "native",
+        },
+      ],
+    });
+
+    expect(refreshed.threadsByWorkspace["ws-1"] ?? []).toEqual([]);
+  });
+
+  it("removes a visible thread immediately when ensureThread later marks it hidden", () => {
+    const visible = threadReducer(initialState, {
+      type: "ensureThread",
+      workspaceId: "ws-1",
+      threadId: "worker-thread",
+      engine: "codex",
+    });
+    const selected = threadReducer(visible, {
+      type: "setActiveThreadId",
+      workspaceId: "ws-1",
+      threadId: "worker-thread",
+    });
+
+    const hidden = threadReducer(selected, {
+      type: "ensureThread",
+      workspaceId: "ws-1",
+      threadId: "worker-thread",
+      engine: "codex",
+      autoSession: {
+        sessionPurpose: "team-worker:run-1:worker-1",
+        visibility: "hidden",
+        ownerFeature: "team-control-plane",
+        autoArchive: false,
+        createdBy: "user",
+      },
+    });
+
+    expect(hidden.threadsByWorkspace["ws-1"]).toEqual([]);
+    expect(hidden.hiddenThreadIdsByWorkspace["ws-1"]).toEqual({
+      "worker-thread": true,
+    });
+    expect(hidden.activeThreadIdByWorkspace["ws-1"]).toBe("worker-thread");
+  });
+
   it("does not churn state for semantically identical thread list refreshes", () => {
     const thread: ThreadSummary = {
       id: "thread-provider-a",

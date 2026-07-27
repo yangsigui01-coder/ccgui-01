@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,7 +10,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
-#[cfg(test)]
 use tokio::process::Command;
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::{mpsc, oneshot, Mutex};
@@ -168,6 +167,7 @@ pub use crate::backend::app_server_cli::{
 };
 
 const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 300;
+const CODEX_APP_SERVER_INITIALIZE_TIMEOUT_SECS: u64 = 60;
 const DEFAULT_INITIAL_TURN_START_TIMEOUT_MS: u64 = 120_000;
 const MIN_INITIAL_TURN_START_TIMEOUT_MS: u64 = 30_000;
 const MAX_INITIAL_TURN_START_TIMEOUT_MS: u64 = 240_000;
@@ -493,6 +493,9 @@ pub(crate) struct WorkspaceSession {
     pub(crate) next_id: AtomicU64,
     /// Callbacks for background threads - events for these threadIds are sent through the channel
     pub(crate) background_thread_callbacks: Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>,
+    /// Background collectors normally suppress UI emission. Team participants are
+    /// user-addressable threads, so their events must also reach the visible chat.
+    pub(crate) mirrored_background_thread_ids: Mutex<HashSet<String>>,
     pub(crate) thread_mode_state: ThreadModeState,
     pub(crate) mode_enforcement_enabled: AtomicBool,
     pub(crate) collaboration_mode_supported: AtomicBool,
@@ -515,6 +518,19 @@ pub(crate) struct WorkspaceSession {
 }
 
 impl WorkspaceSession {
+    pub(crate) async fn set_background_thread_event_mirroring(
+        &self,
+        thread_id: &str,
+        enabled: bool,
+    ) {
+        let mut mirrored = self.mirrored_background_thread_ids.lock().await;
+        if enabled {
+            mirrored.insert(thread_id.to_string());
+        } else {
+            mirrored.remove(thread_id);
+        }
+    }
+
     pub(crate) fn runtime_generation(&self) -> String {
         match self.process_id {
             Some(process_id) => format!("pid:{process_id}:startedAt:{}", self.started_at_ms),
@@ -1154,6 +1170,9 @@ async fn spawn_workspace_session_once<E: EventSink>(
         effective_codex_home.as_deref(),
     )?;
     command.current_dir(&entry.path);
+    let codex_sqlite_home =
+        crate::codex::home::resolve_workspace_codex_sqlite_home(&entry.id)?;
+    configure_codex_sqlite_home_at(&mut command, &codex_sqlite_home).await?;
     if let Some(codex_home) = codex_home {
         command.env("CODEX_HOME", codex_home);
     }
@@ -1183,6 +1202,7 @@ async fn spawn_workspace_session_once<E: EventSink>(
         timed_out_requests: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
         background_thread_callbacks: Mutex::new(HashMap::new()),
+        mirrored_background_thread_ids: Mutex::new(HashSet::new()),
         thread_mode_state: ThreadModeState::default(),
         mode_enforcement_enabled: AtomicBool::new(true),
         collaboration_mode_supported: AtomicBool::new(true),
@@ -1226,7 +1246,7 @@ async fn spawn_workspace_session_once<E: EventSink>(
         },
     });
     let init_result = timeout(
-        Duration::from_secs(15),
+        Duration::from_secs(CODEX_APP_SERVER_INITIALIZE_TIMEOUT_SECS),
         session.send_request("initialize", init_params),
     )
     .await;
@@ -1258,6 +1278,22 @@ async fn spawn_workspace_session_once<E: EventSink>(
     event_sink.emit_app_server_event(payload);
 
     Ok(session)
+}
+
+async fn configure_codex_sqlite_home_at(
+    command: &mut Command,
+    codex_sqlite_home: &Path,
+) -> Result<(), String> {
+    tokio::fs::create_dir_all(codex_sqlite_home)
+        .await
+        .map_err(|error| {
+            format!(
+                "Failed to prepare Codex SQLite runtime directory {}: {error}",
+                codex_sqlite_home.display()
+            )
+        })?;
+    command.env("CODEX_SQLITE_HOME", codex_sqlite_home);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1323,6 +1359,7 @@ pub(crate) async fn make_test_workspace_session(id: &str) -> Arc<WorkspaceSessio
         timed_out_requests: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
         background_thread_callbacks: Mutex::new(HashMap::new()),
+        mirrored_background_thread_ids: Mutex::new(HashSet::new()),
         thread_mode_state: crate::codex::thread_mode_state::ThreadModeState::default(),
         mode_enforcement_enabled: AtomicBool::new(false),
         collaboration_mode_supported: AtomicBool::new(false),

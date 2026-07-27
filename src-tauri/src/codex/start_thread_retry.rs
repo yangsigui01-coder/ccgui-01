@@ -190,6 +190,25 @@ pub(crate) async fn start_thread_with_runtime_retry_for_provider(
     state: &AppState,
     app: &AppHandle,
 ) -> Result<Value, String> {
+    start_thread_with_runtime_retry_for_provider_and_config(
+        workspace_id,
+        model,
+        provider_profile_id,
+        None,
+        state,
+        app,
+    )
+    .await
+}
+
+pub(crate) async fn start_thread_with_runtime_retry_for_provider_and_config(
+    workspace_id: &str,
+    model: Option<String>,
+    provider_profile_id: Option<String>,
+    thread_config: Option<Value>,
+    state: &AppState,
+    app: &AppHandle,
+) -> Result<Value, String> {
     let normalized_model = normalize_model_id(model);
     let provider_profile_id = provider_profile_id
         .map(|value| value.trim().to_string())
@@ -216,12 +235,14 @@ pub(crate) async fn start_thread_with_runtime_retry_for_provider(
         || {
             let provider_profile_id = provider_profile_id.clone();
             let normalized_model = normalized_model.clone();
+            let thread_config = thread_config.clone();
             async move {
-                let response = codex_core::start_thread_core(
+                let response = codex_core::start_thread_core_with_config(
                     &state.sessions,
                     workspace_id.to_string(),
                     Some(provider_profile_id.clone()),
                     normalized_model,
+                    thread_config,
                 )
                 .await?;
                 if provider_profile_id == CODEX_DISK_PROVIDER_PROFILE_ID {

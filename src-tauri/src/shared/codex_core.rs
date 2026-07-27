@@ -623,17 +623,13 @@ async fn resolve_codex_home_for_workspace_core(
         .ok_or_else(|| "Unable to resolve CODEX_HOME".to_string())
 }
 
-pub(crate) async fn start_thread_core(
-    sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
-    workspace_id: String,
-    provider_profile_id: Option<String>,
+fn build_thread_start_params(
+    cwd: &str,
     model: Option<String>,
-) -> Result<Value, String> {
-    let session_key = session_key_for_provider(&workspace_id, provider_profile_id.as_deref());
-    let session = get_session_clone(sessions, &session_key).await?;
-    let timeout_duration = session.default_request_timeout();
+    thread_config: Option<Value>,
+) -> Value {
     let mut params = Map::new();
-    params.insert("cwd".to_string(), json!(session.entry.path));
+    params.insert("cwd".to_string(), json!(cwd));
     params.insert("approvalPolicy".to_string(), json!("on-request"));
     if let Some(model) = model
         .map(|value| value.trim().to_string())
@@ -641,11 +637,28 @@ pub(crate) async fn start_thread_core(
     {
         params.insert("model".to_string(), json!(model));
     }
+    if let Some(config) = thread_config {
+        params.insert("config".to_string(), config);
+    }
+    Value::Object(params)
+}
+
+pub(crate) async fn start_thread_core_with_config(
+    sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
+    workspace_id: String,
+    provider_profile_id: Option<String>,
+    model: Option<String>,
+    thread_config: Option<Value>,
+) -> Result<Value, String> {
+    let session_key = session_key_for_provider(&workspace_id, provider_profile_id.as_deref());
+    let session = get_session_clone(sessions, &session_key).await?;
+    let timeout_duration = session.default_request_timeout();
+    let params = build_thread_start_params(&session.entry.path, model, thread_config);
     session
         .note_codex_thread_create_pending(timeout_duration)
         .await;
     match session
-        .send_request_with_timeout("thread/start", Value::Object(params), timeout_duration)
+        .send_request_with_timeout("thread/start", params, timeout_duration)
         .await
     {
         Ok(response) => {
@@ -902,20 +915,19 @@ pub(crate) async fn send_user_message_core(
     }
     params.insert("input".to_string(), json!(input));
     if can_send_collaboration_mode {
-        let enriched_collaboration_mode =
-            if session.generated_developer_instructions_enabled {
-                if let Some(extra_directive) = extra_developer_instructions.as_ref() {
-                    apply_policy_to_collaboration_mode_with_extra_directives(
-                        collaboration_mode,
-                        &policy,
-                        std::slice::from_ref(extra_directive),
-                    )
-                } else {
-                    apply_policy_to_collaboration_mode(collaboration_mode, &policy)
-                }
+        let enriched_collaboration_mode = if session.generated_developer_instructions_enabled {
+            if let Some(extra_directive) = extra_developer_instructions.as_ref() {
+                apply_policy_to_collaboration_mode_with_extra_directives(
+                    collaboration_mode,
+                    &policy,
+                    std::slice::from_ref(extra_directive),
+                )
             } else {
                 apply_policy_to_collaboration_mode(collaboration_mode, &policy)
-            };
+            }
+        } else {
+            apply_policy_to_collaboration_mode(collaboration_mode, &policy)
+        };
         let enriched_collaboration_mode = ensure_collaboration_mode_defaults(
             enriched_collaboration_mode,
             model.as_deref(),
@@ -1077,16 +1089,40 @@ pub(crate) async fn send_user_message_core(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_reasoning_config, build_writable_roots, ensure_collaboration_mode_defaults,
-        extract_parent_thread_id_from_response, extract_thread_id_from_response,
-        inject_code_mode_fallback_prompt, inject_plan_mode_fallback_prompt,
-        is_collaboration_mode_capability_error, is_thread_not_found_error_message,
-        is_thread_not_found_response, is_thread_resume_rollout_pending_error_message,
-        normalize_custom_spec_root, normalize_preferred_language, resolve_execution_policy,
+        build_reasoning_config, build_thread_start_params, build_writable_roots,
+        ensure_collaboration_mode_defaults, extract_parent_thread_id_from_response,
+        extract_thread_id_from_response, inject_code_mode_fallback_prompt,
+        inject_plan_mode_fallback_prompt, is_collaboration_mode_capability_error,
+        is_thread_not_found_error_message, is_thread_not_found_response,
+        is_thread_resume_rollout_pending_error_message, normalize_custom_spec_root,
+        normalize_preferred_language, resolve_execution_policy,
         should_soft_ready_for_not_ready_reason, validate_thread_resume_ready_response,
         validate_thread_start_response, INVALID_THREAD_START_RESPONSE_ERROR_PREFIX,
     };
     use serde_json::{json, Value};
+
+    #[test]
+    fn thread_start_params_preserve_thread_local_runtime_config() {
+        let config = json!({
+            "mcp_servers": {
+                "codex_mirror_v5_mcp": {
+                    "command": "node",
+                    "args": [],
+                    "enabled": false
+                }
+            }
+        });
+
+        let params = build_thread_start_params(
+            "/tmp/team-workspace",
+            Some("gpt-5.6-sol".to_string()),
+            Some(config.clone()),
+        );
+
+        assert_eq!(params["cwd"], "/tmp/team-workspace");
+        assert_eq!(params["model"], "gpt-5.6-sol");
+        assert_eq!(params["config"], config);
+    }
 
     #[test]
     fn normalize_preferred_language_maps_supported_values() {

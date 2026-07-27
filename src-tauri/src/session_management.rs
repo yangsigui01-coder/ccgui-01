@@ -1552,6 +1552,13 @@ pub(crate) fn read_workspace_session_folder_assignments(
     Ok(read_catalog_metadata(storage_path, workspace_id)?.folder_id_by_session_id)
 }
 
+pub(crate) fn read_workspace_session_auto_sessions(
+    storage_path: &Path,
+    workspace_id: &str,
+) -> Result<HashMap<String, AutoSessionMetadata>, String> {
+    Ok(read_catalog_metadata(storage_path, workspace_id)?.auto_session_by_session_id)
+}
+
 pub(crate) fn read_codex_provider_bindings(
     storage_path: &Path,
     workspace_id: &str,

@@ -39,7 +39,14 @@ import { useCopyThread } from "./features/threads/hooks/useCopyThread";
 import { useKanbanStore } from "./features/kanban/hooks/useKanbanStore";
 import { useGitCommitController } from "./features/app/hooks/useGitCommitController";
 import { useMultiRepositoryGitStatus } from "./features/git/hooks/useMultiRepositoryGitStatus";
-import { revertGitFile, stageGitAll, stageGitFile, unstageGitFile } from "./services/tauri";
+import {
+  getTeamControlPlaneSnapshot,
+  revertGitFile,
+  selectControlPlaneTeamParticipant,
+  stageGitAll,
+  stageGitFile,
+  unstageGitFile,
+} from "./services/tauri";
 import { forceRefreshAgents } from "./features/composer/components/ChatInputBox/providers";
 import { normalizeFsPath } from "./utils/workspacePaths";
 import type {
@@ -93,6 +100,13 @@ import { useAppShellEditorLayoutSection } from "./app-shell-parts/useAppShellEdi
 import { useAppShellSearchPaletteSection } from "./app-shell-parts/useAppShellSearchPaletteSection";
 import { useAppShellQuickSwitcherSection } from "./app-shell-parts/useAppShellQuickSwitcherSection";
 import { useAppShellClaudeThinkingSection } from "./app-shell-parts/useAppShellClaudeThinkingSection";
+import {
+  clearActiveTeamRun,
+  findTeamRunForThread,
+  getActiveTeamRunState,
+  setActiveTeamRun,
+  TEAM_PARTICIPANT_SELECT_EVENT,
+} from "./features/team-control-plane/teamRunUiStore";
 export function AppShell() {
   const { t } = useTranslation();
   const handleOpenGitHistoryFromFileHistory = useCallback(() => {
@@ -841,6 +855,68 @@ export function AppShell() {
     onCollaborationModeResolved: handleCollaborationModeResolved,
     runWithCreateSessionLoading,
   });
+
+  useEffect(() => {
+    const handleParticipantSelect = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        workspaceId?: string;
+        threadId?: string;
+      }>).detail;
+      if (!detail?.workspaceId || !detail.threadId) return;
+      setHomeOpen(false);
+      setAppMode("chat");
+      setCenterMode("chat");
+      setActiveTab("codex");
+      setActiveWorkspaceId(detail.workspaceId);
+      setActiveThreadId(detail.threadId, detail.workspaceId);
+    };
+    window.addEventListener(TEAM_PARTICIPANT_SELECT_EVENT, handleParticipantSelect);
+    return () => window.removeEventListener(TEAM_PARTICIPANT_SELECT_EVENT, handleParticipantSelect);
+  }, [setActiveThreadId, setActiveWorkspaceId, setCenterMode, setHomeOpen]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const currentRun = getActiveTeamRunState()?.run;
+    const currentContainsThread = currentRun?.participants.some(
+      (participant) => participant.threadId === activeThreadId,
+    );
+    if (!activeWorkspaceId || !activeThreadId || !currentContainsThread) {
+      clearActiveTeamRun();
+    }
+    if (!activeWorkspaceId || !activeThreadId) return;
+
+    const restoreTeamRun = async () => {
+      try {
+        let snapshot = await getTeamControlPlaneSnapshot();
+        let match = findTeamRunForThread(
+          snapshot,
+          activeWorkspaceId,
+          activeThreadId,
+        );
+        if (!match || cancelled) return;
+
+        if (match.run.activeParticipantId !== match.participant.id) {
+          snapshot = await selectControlPlaneTeamParticipant(
+            match.run.id,
+            match.participant.id,
+          );
+          match = findTeamRunForThread(
+            snapshot,
+            activeWorkspaceId,
+            activeThreadId,
+          );
+        }
+        if (!cancelled && match) setActiveTeamRun(match.run);
+      } catch {
+        // Team history restoration is best-effort; ordinary chat remains usable.
+      }
+    };
+
+    void restoreTeamRun();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeThreadId, activeWorkspaceId]);
 
   const {
     handleSelectOpenCodeAgent,

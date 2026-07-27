@@ -175,6 +175,47 @@ fn apply_thread_entry_folder_assignments(
     }
 }
 
+fn apply_thread_entry_auto_sessions(
+    entries: &mut [Value],
+    workspace_id: &str,
+    auto_session_by_session_id: &HashMap<String, session_management::AutoSessionMetadata>,
+) {
+    if auto_session_by_session_id.is_empty() {
+        return;
+    }
+    for entry in entries {
+        let Some(entry_map) = entry.as_object_mut() else {
+            continue;
+        };
+        let Some(session_id) = entry_map
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            continue;
+        };
+        let stable_prefix = format!("codex:{workspace_id}:");
+        let canonical_session_id = session_id
+            .strip_prefix(&stable_prefix)
+            .or_else(|| session_id.strip_prefix("codex:"))
+            .unwrap_or(session_id);
+        let stable_key = format!("codex:{workspace_id}:{canonical_session_id}");
+        let prefixed_key = format!("codex:{canonical_session_id}");
+        let metadata = auto_session_by_session_id
+            .get(session_id)
+            .or_else(|| auto_session_by_session_id.get(&stable_key))
+            .or_else(|| auto_session_by_session_id.get(canonical_session_id))
+            .or_else(|| auto_session_by_session_id.get(&prefixed_key));
+        let Some(metadata) = metadata else {
+            continue;
+        };
+        if let Ok(value) = serde_json::to_value(metadata) {
+            entry_map.insert("autoSession".to_string(), value);
+        }
+    }
+}
+
 fn apply_thread_entry_provider_bindings(
     entries: &mut [Value],
     provider_binding_by_session_id: &HashMap<
@@ -394,6 +435,28 @@ mod tests {
 
         assert_eq!(entry["id"], "child-session");
         assert_eq!(entry["parentSessionId"], "parent-session");
+    }
+
+    #[test]
+    fn unified_thread_page_restores_hidden_auto_session_metadata() {
+        let mut entries = vec![json!({ "id": "thread-worker" })];
+        let metadata = session_management::AutoSessionMetadata {
+            session_purpose: "team-worker:run-1:member-1".to_string(),
+            visibility: session_management::AutoSessionVisibility::Hidden,
+            owner_feature: "team-control-plane".to_string(),
+            auto_archive: Some(false),
+            created_by: session_management::AutoSessionCreatedBy::User,
+        };
+        let auto_sessions =
+            HashMap::from([("codex:workspace-1:thread-worker".to_string(), metadata)]);
+
+        apply_thread_entry_auto_sessions(&mut entries, "workspace-1", &auto_sessions);
+
+        assert_eq!(entries[0]["autoSession"]["visibility"], "hidden");
+        assert_eq!(
+            entries[0]["autoSession"]["ownerFeature"],
+            "team-control-plane"
+        );
     }
 }
 
@@ -796,7 +859,13 @@ pub(crate) async fn build_unified_codex_thread_page(
         workspace_id,
     )
     .unwrap_or_default();
+    let auto_session_by_session_id = session_management::read_workspace_session_auto_sessions(
+        state.storage_path.as_path(),
+        workspace_id,
+    )
+    .unwrap_or_default();
     apply_thread_entry_folder_assignments(&mut data, &folder_id_by_session_id);
+    apply_thread_entry_auto_sessions(&mut data, workspace_id, &auto_session_by_session_id);
     apply_thread_entry_provider_bindings(&mut data, &provider_binding_by_session_id);
     let next_cursor = if page_offset + data.len() < merged_entries.len() {
         Some(build_unified_codex_cursor(page_offset + data.len()))

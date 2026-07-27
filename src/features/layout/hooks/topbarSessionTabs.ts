@@ -97,6 +97,10 @@ function resolveEngineType(engineSource: ThreadSummary["engineSource"] | undefin
   return "codex";
 }
 
+function isTopbarVisibleThread(thread: ThreadSummary): boolean {
+  return thread.autoSession?.visibility !== "hidden";
+}
+
 export function resolveTopbarSessionTabLabel(
   thread: ThreadSummary,
   untitledLabel: string,
@@ -116,7 +120,11 @@ export function pruneTopbarSessionWindows(
   for (const [workspaceId, threads] of Object.entries(threadsByWorkspace)) {
     validThreadIdsByWorkspace.set(
       workspaceId,
-      new Set(threads.map((thread) => thread.id)),
+      new Set(
+        threads
+          .filter(isTopbarVisibleThread)
+          .map((thread) => thread.id),
+      ),
     );
   }
 
@@ -182,7 +190,9 @@ export function recordTopbarSessionActivation(
   maxTabs = TOPBAR_SESSION_TAB_MAX,
 ): TopbarSessionWindows {
   const validThreadIds = new Set(
-    (threadsByWorkspace[workspaceId] ?? []).map((thread) => thread.id),
+    (threadsByWorkspace[workspaceId] ?? [])
+      .filter(isTopbarVisibleThread)
+      .map((thread) => thread.id),
   );
   const prunedWindows = pruneTopbarSessionWindows(windows, threadsByWorkspace);
   if (!validThreadIds.has(threadId)) {
@@ -399,7 +409,11 @@ export function buildTopbarSessionTabItems(
   for (const [workspaceId, threads] of Object.entries(threadsByWorkspace)) {
     threadByWorkspaceAndId.set(
       workspaceId,
-      new Map(threads.map((thread) => [thread.id, thread])),
+      new Map(
+        threads
+          .filter(isTopbarVisibleThread)
+          .map((thread) => [thread.id, thread]),
+      ),
     );
   }
 

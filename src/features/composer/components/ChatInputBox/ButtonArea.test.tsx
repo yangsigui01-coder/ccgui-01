@@ -2,6 +2,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ButtonArea } from "./ButtonArea";
+import {
+  clearTeamLaunchIntent,
+  setTeamLaunchIntent,
+} from "../../../team-control-plane/teamLaunchIntentStore";
 
 // The tool dock is a Radix DropdownMenu; it opens on a pointer event
 // sequence rather than a bare click. This helper drives it the way a real
@@ -79,6 +83,7 @@ describe("ButtonArea custom model storage refresh", () => {
   afterEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
+    act(() => clearTeamLaunchIntent());
   });
 
   it("renders Claude reasoning selector with Claude default state", () => {
@@ -143,6 +148,42 @@ describe("ButtonArea custom model storage refresh", () => {
     expect(screen.getByTestId("reasoning-value").textContent).toBe("high");
     expect(screen.getByTestId("reasoning-options").textContent).toBe("medium,high");
     expect(screen.getByTestId("reasoning-default").textContent).toBe("");
+  });
+
+  it("shows a team selector in the Codex primary toolbar", () => {
+    render(
+      <ButtonArea
+        currentProvider="codex"
+        hasInputContent
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "选择团队" })).toBeTruthy();
+    expect(screen.getByText("团队")).toBeTruthy();
+  });
+
+  it("shows the selected team name in the Codex primary toolbar", () => {
+    act(() => {
+      setTeamLaunchIntent({
+        teamId: "team-1",
+        teamName: "产品专家团",
+        description: null,
+        leaderName: "交付总监",
+        memberCount: 3,
+        requestedAt: 1,
+      });
+    });
+
+    render(
+      <ButtonArea
+        currentProvider="codex"
+        hasInputContent
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "选择团队" }).textContent).toContain("产品专家团");
   });
 
   it("keeps secondary tools collapsed until the tool dock is opened", () => {

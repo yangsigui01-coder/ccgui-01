@@ -126,6 +126,20 @@ export {
 export { getPendingOpenPaths } from "./tauri/openPaths";
 export { setMainWindowOpacity } from "./tauri/window";
 export { saveMermaidPngFile } from "./tauri/mermaidExport";
+export {
+  addControlPlaneTeamMember,
+  createControlPlaneTeam,
+  createControlPlaneTeamTask,
+  deleteControlPlaneTeam,
+  getTeamControlPlaneSnapshot,
+  setControlPlaneTeamLeader,
+  startControlPlaneTeamRun,
+  bindControlPlaneParticipantThread,
+  executeControlPlaneTeamRun,
+  selectControlPlaneTeamParticipant,
+  removeControlPlaneTeamMember,
+  transitionControlPlaneTeamTask,
+} from "./tauri/teamControlPlane";
 export type { WindowOpacityApplyResult } from "./tauri/window";
 export type {
   WorkspaceSessionCatalogEntry,

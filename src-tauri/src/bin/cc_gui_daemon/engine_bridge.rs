@@ -13,10 +13,15 @@ pub(crate) mod claude_history_large_payload;
 #[path = "../../engine/claude_history_subagents.rs"]
 pub(crate) mod claude_history_subagents;
 #[allow(dead_code)]
+#[path = "../../engine/codex_prompt_service.rs"]
+pub(crate) mod codex_prompt_service;
+#[allow(dead_code)]
 #[path = "../../engine/claude_message_content.rs"]
 pub(crate) mod claude_message_content;
 #[path = "../../engine/events.rs"]
 pub mod events;
+#[path = "../../engine/error_mapper.rs"]
+pub(crate) mod error_mapper;
 #[path = "../../engine/gemini.rs"]
 pub mod gemini;
 #[path = "../../engine/gemini_history.rs"]

@@ -19,7 +19,7 @@ use crate::backend::events::{AppServerEvent, EventSink, TerminalOutput};
 use crate::runtime::RuntimeManager;
 use crate::types::{AppSettings, WorkspaceEntry, WorkspaceKind, WorkspaceSettings};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -169,6 +169,7 @@ async fn make_workspace_session(id: &str) -> Arc<WorkspaceSession> {
         timed_out_requests: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
         background_thread_callbacks: Mutex::new(HashMap::new()),
+        mirrored_background_thread_ids: Mutex::new(HashSet::new()),
         thread_mode_state: crate::codex::thread_mode_state::ThreadModeState::default(),
         mode_enforcement_enabled: AtomicBool::new(false),
         collaboration_mode_supported: AtomicBool::new(false),
@@ -196,6 +197,70 @@ async fn dispose_workspace_session(session: &WorkspaceSession) {
     let mut child = session.child.lock().await;
     let _ = child.kill().await;
     let _ = child.wait().await;
+}
+
+#[tokio::test]
+async fn configure_codex_sqlite_home_creates_directory_and_sets_child_env() {
+    let sqlite_home = std::env::temp_dir().join(format!(
+        "ccgui-codex-sqlite-home-test-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let mut command = Command::new("codex");
+
+    super::configure_codex_sqlite_home_at(&mut command, &sqlite_home)
+        .await
+        .expect("configure isolated Codex SQLite home");
+
+    assert!(sqlite_home.is_dir());
+    let configured_value = command
+        .as_std()
+        .get_envs()
+        .find_map(|(key, value)| {
+            (key == "CODEX_SQLITE_HOME").then(|| value.map(std::ffi::OsStr::to_os_string))
+        })
+        .flatten();
+    assert_eq!(configured_value.as_deref(), Some(sqlite_home.as_os_str()));
+
+    std::fs::remove_dir_all(sqlite_home).expect("remove test sqlite home");
+}
+
+#[test]
+fn initialize_timeout_allows_codex_state_backfill_recovery_window() {
+    assert!(super::CODEX_APP_SERVER_INITIALIZE_TIMEOUT_SECS > 30);
+}
+
+#[tokio::test]
+async fn mirrored_background_thread_events_reach_collector_and_visible_ui() {
+    let session = make_workspace_session("team-visible-thread").await;
+    let sink = TestEventSink::default();
+    let (callback_tx, mut callback_rx) = mpsc::unbounded_channel();
+    session
+        .background_thread_callbacks
+        .lock()
+        .await
+        .insert("thread-team-1".to_string(), callback_tx);
+    session
+        .set_background_thread_event_mirroring("thread-team-1", true)
+        .await;
+
+    let event = json!({
+        "method": "item/agentMessage/delta",
+        "params": { "threadId": "thread-team-1", "delta": "Leader dispatched work" }
+    });
+    super::runtime_lifecycle::emit_workspace_event(
+        &session,
+        &sink,
+        "team-visible-thread",
+        event.clone(),
+    )
+    .await;
+
+    assert_eq!(callback_rx.recv().await, Some(event.clone()));
+    let visible_events = sink.emitted_app_server_events();
+    assert_eq!(visible_events.len(), 1);
+    assert_eq!(visible_events[0].message, event);
+
+    dispose_workspace_session(&session).await;
 }
 
 #[cfg(not(windows))]

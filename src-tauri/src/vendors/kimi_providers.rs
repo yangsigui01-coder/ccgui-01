@@ -25,8 +25,7 @@ use super::commands::{
 
 const LOCAL_KIMI_PROVIDER_ID: &str = "__local_config_toml__";
 const LOCAL_KIMI_PROVIDER_NAME: &str = "Local config.toml";
-const LOCAL_KIMI_PROVIDER_REMARK: &str =
-    "Use configuration directly from ~/.kimi-code/config.toml";
+const LOCAL_KIMI_PROVIDER_REMARK: &str = "Use configuration directly from ~/.kimi-code/config.toml";
 const KIMI_PROVIDER_TOML_PREFIX: &str = "ccgui:";
 const KIMI_MODEL_TOML_PREFIX: &str = "ccgui/";
 const DEFAULT_KIMI_PROVIDER_TYPE: &str = "openai";
@@ -123,10 +122,7 @@ fn kimi_provider_to_value(provider: &KimiProviderConfig) -> Value {
     map.insert("apiKey".into(), Value::String(provider.api_key.clone()));
     map.insert("model".into(), Value::String(provider.model.clone()));
     if let Some(ref provider_type) = provider.provider_type {
-        map.insert(
-            "providerType".into(),
-            Value::String(provider_type.clone()),
-        );
+        map.insert("providerType".into(), Value::String(provider_type.clone()));
     }
     if let Some(max_context_size) = provider.max_context_size {
         map.insert(
@@ -135,10 +131,7 @@ fn kimi_provider_to_value(provider: &KimiProviderConfig) -> Value {
         );
     }
     if let Some(ref display_name) = provider.display_name {
-        map.insert(
-            "displayName".into(),
-            Value::String(display_name.clone()),
-        );
+        map.insert("displayName".into(), Value::String(display_name.clone()));
     }
     Value::Object(map)
 }
@@ -257,8 +250,12 @@ fn apply_provider_to_kimi_config(provider: &KimiProviderConfig) -> Result<(), St
     }
 
     let tmp_path = path.with_extension("toml.tmp");
-    std::fs::write(&tmp_path, rendered)
-        .map_err(|error| format!("Failed to write ~/.kimi-code/config.toml temp file: {}", error))?;
+    std::fs::write(&tmp_path, rendered).map_err(|error| {
+        format!(
+            "Failed to write ~/.kimi-code/config.toml temp file: {}",
+            error
+        )
+    })?;
     std::fs::rename(&tmp_path, &path)
         .map_err(|error| format!("Failed to replace ~/.kimi-code/config.toml: {}", error))
 }

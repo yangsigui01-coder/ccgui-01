@@ -170,6 +170,7 @@ mod snapshot_throttle;
 mod startup_guard;
 mod state;
 mod storage;
+mod team_control_plane;
 mod terminal;
 mod text_encoding;
 mod tokentracker;

@@ -13,8 +13,8 @@ use super::gemini::GeminiSession;
 use super::kimi::KimiSession;
 use super::opencode::OpenCodeSession;
 use super::status::{
-    detect_all_engines, detect_claude_status, detect_codex_status, detect_opencode_status,
-    detect_kimi_status,
+    detect_all_engines, detect_claude_status, detect_codex_status, detect_kimi_status,
+    detect_opencode_status,
 };
 use super::{disabled_engine_status, EngineConfig, EngineStatus, EngineType};
 

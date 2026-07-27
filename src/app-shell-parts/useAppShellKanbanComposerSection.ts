@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { homeDir } from "@tauri-apps/api/path";
-import { ensureWorkspacePathDir, isWebServiceRuntime } from "../services/tauri";
+import {
+  bindControlPlaneParticipantThread,
+  ensureWorkspacePathDir,
+  executeControlPlaneTeamRun,
+  isWebServiceRuntime,
+  startControlPlaneTeamRun,
+} from "../services/tauri";
 import { resolveKanbanThreadCreationStrategy } from "../features/kanban/utils/contextMode";
 import { deriveKanbanTaskTitle } from "../features/kanban/utils/taskTitle";
 import {
@@ -16,6 +22,20 @@ import type { KanbanPanel } from "../features/kanban/types";
 import type { KanbanContextMode } from "../features/kanban/utils/contextMode";
 import { stripComposerKanbanTagsPreserveFormatting } from "./useAppShellSections.kanbanHelpers";
 import type { UseAppShellSectionsContext } from "./useAppShellSectionsTypes";
+import {
+  clearTeamLaunchIntent,
+  getTeamLaunchIntent,
+} from "../features/team-control-plane/teamLaunchIntentStore";
+import {
+  getActiveTeamRunState,
+  setActiveTeamRun,
+} from "../features/team-control-plane/teamRunUiStore";
+import { resolveTeamComposerRoute } from "../features/team-control-plane/teamMessageRouting";
+import { startFreshTeamThread } from "../features/team-control-plane/teamThreadProvisioning";
+import {
+  resolveContinuationLeaderThreadId,
+  resolveContinuationWorkerThreadId,
+} from "../features/team-control-plane/teamRunContinuation";
 
 type ComposerKanbanPanelOption = Pick<
   KanbanPanel,
@@ -57,6 +77,7 @@ export function useAppShellKanbanComposerSection(
     kanbanUpdateTask,
     forkThreadForWorkspace,
     setWorkspaceHomeWorkspaceId,
+    setHomeOpen,
     handleComposerQueue,
   } = ctx;
   const typedWorkspaces = workspaces as WorkspaceInfo[];
@@ -195,6 +216,168 @@ export function useAppShellKanbanComposerSection(
       const { panelId, cleanText } =
         resolveComposerKanbanPanel(trimmedOriginalText);
       const textForSending = cleanText;
+      const teamLaunchIntent = getTeamLaunchIntent();
+      const teamComposerRoute = resolveTeamComposerRoute(
+        getActiveTeamRunState(),
+        activeWorkspaceId,
+        activeThreadId,
+      );
+
+      if (teamLaunchIntent && !isPullRequestComposer) {
+        if (!activeWorkspaceId) {
+          alertError("请先选择团队任务要使用的项目");
+          return;
+        }
+        const workspace = workspacesById.get(activeWorkspaceId);
+        if (!workspace) {
+          alertError("所选项目不可用，请重新选择项目");
+          return;
+        }
+        const objective = [
+          textForSending.length > 0 ? textForSending : trimmedOriginalText,
+          images.length > 0 ? `附件路径：\n${images.map((image) => `- ${image}`).join("\n")}` : "",
+        ].filter(Boolean).join("\n\n");
+        if (!objective.trim()) return;
+
+        try {
+          if (!workspace.connected) await connectWorkspace(workspace);
+          setHomeOpen(false);
+          setWorkspaceHomeWorkspaceId(null);
+          setAppMode("chat");
+          setCenterMode("chat");
+          selectWorkspace(workspace.id);
+
+          const leaderThreadId = await startFreshTeamThread(startThreadForWorkspace, {
+            workspaceId: workspace.id,
+            sessionPurpose: `team-leader:${teamLaunchIntent.teamId}`,
+            visibility: "user-visible",
+            activate: true,
+            failureMessage: "无法创建 Leader 会话",
+          });
+          setActiveThreadId(leaderThreadId, workspace.id);
+
+          const started = await startControlPlaneTeamRun(
+            teamLaunchIntent.teamId,
+            { workspaceId: workspace.id, objective },
+            leaderThreadId,
+          );
+          let snapshot = started.snapshot;
+          let run = snapshot.runs.find((candidate) => candidate.id === started.runId);
+          if (!run) throw new Error("团队运行实例创建失败");
+
+          for (const participant of run.participants.filter((candidate) => candidate.role === "worker")) {
+            const workerThreadId = await startFreshTeamThread(startThreadForWorkspace, {
+              workspaceId: workspace.id,
+              sessionPurpose: `team-worker:${started.runId}:${participant.memberId}`,
+              visibility: "hidden",
+              activate: false,
+              failureMessage: `无法创建 Worker 会话：${participant.memberName}`,
+            });
+            snapshot = await bindControlPlaneParticipantThread(
+              started.runId,
+              participant.id,
+              workerThreadId,
+            );
+            run = snapshot.runs.find((candidate) => candidate.id === started.runId) ?? run;
+          }
+
+          setActiveTeamRun(run);
+          clearTeamLaunchIntent();
+          void executeControlPlaneTeamRun(started.runId)
+            .then((completedSnapshot) => {
+              const completedRun = completedSnapshot.runs.find(
+                (candidate) => candidate.id === started.runId,
+              );
+              if (completedRun) setActiveTeamRun(completedRun);
+            })
+            .catch(alertError);
+        } catch (error) {
+          alertError(error);
+        }
+        return;
+      }
+
+      if (
+        !teamLaunchIntent &&
+        teamComposerRoute?.kind === "leader_dispatch" &&
+        !isPullRequestComposer
+      ) {
+        const previousRun = teamComposerRoute.run;
+        if (previousRun.status === "created" || previousRun.status === "running") {
+          alertError("团队上一轮任务仍在执行，请等待 Worker 返回后再继续派发");
+          return;
+        }
+        const objective = [
+          textForSending.length > 0 ? textForSending : trimmedOriginalText,
+          images.length > 0
+            ? `附件路径：\n${images.map((image) => `- ${image}`).join("\n")}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        if (!objective.trim()) return;
+
+        try {
+          const workspace = workspacesById.get(previousRun.workspaceId);
+          if (!workspace) throw new Error("团队项目已不可用，请重新选择项目");
+          if (!workspace.connected) await connectWorkspace(workspace);
+
+          const leaderThreadId = resolveContinuationLeaderThreadId(
+            previousRun,
+            teamComposerRoute.participant,
+          );
+          setActiveThreadId(leaderThreadId, previousRun.workspaceId);
+
+          const started = await startControlPlaneTeamRun(
+            previousRun.teamId,
+            { workspaceId: previousRun.workspaceId, objective },
+            leaderThreadId,
+          );
+          let snapshot = started.snapshot;
+          let run = snapshot.runs.find(
+            (candidate) => candidate.id === started.runId,
+          );
+          if (!run) throw new Error("团队后续运行实例创建失败");
+
+          for (const participant of run.participants.filter(
+            (candidate) => candidate.role === "worker",
+          )) {
+            const workerThreadId =
+              resolveContinuationWorkerThreadId(
+                previousRun,
+                participant.memberId,
+              ) ??
+              (await startFreshTeamThread(startThreadForWorkspace, {
+                workspaceId: previousRun.workspaceId,
+                sessionPurpose: `team-worker:${started.runId}:${participant.memberId}`,
+                visibility: "hidden",
+                activate: false,
+                failureMessage: `无法创建 Worker 会话：${participant.memberName}`,
+              }));
+            snapshot = await bindControlPlaneParticipantThread(
+              started.runId,
+              participant.id,
+              workerThreadId,
+            );
+            run =
+              snapshot.runs.find((candidate) => candidate.id === started.runId) ??
+              run;
+          }
+
+          setActiveTeamRun(run);
+          void executeControlPlaneTeamRun(started.runId)
+            .then((completedSnapshot) => {
+              const completedRun = completedSnapshot.runs.find(
+                (candidate) => candidate.id === started.runId,
+              );
+              if (completedRun) setActiveTeamRun(completedRun);
+            })
+            .catch(alertError);
+        } catch (error) {
+          alertError(error);
+        }
+        return;
+      }
 
       // HomeChat send: no active workspace yet. Select or create one, then
       // create a thread and jump to normal chat view before sending.
@@ -443,6 +626,7 @@ export function useAppShellKanbanComposerSection(
       setActiveThreadId,
       setCenterMode,
       setWorkspaceHomeWorkspaceId,
+      setHomeOpen,
       connectWorkspace,
       startThreadForWorkspace,
       forkThreadForWorkspace,

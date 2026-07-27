@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import Check from "lucide-react/dist/esm/icons/check";
 import ChevronDown from "lucide-react/dist/esm/icons/chevron-down";
 import Folder from "lucide-react/dist/esm/icons/folder";
@@ -25,6 +25,9 @@ import {
   ComposerBranchBadge,
   type ComposerBranchControl,
 } from "../../composer/components/ComposerBranchBadge";
+import {
+  useTeamLaunchIntent,
+} from "../../team-control-plane/teamLaunchIntentStore";
 
 type HomeChatProps = {
   workspaces: Array<{
@@ -72,6 +75,8 @@ export function HomeChat({
   const { t } = useTranslation();
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [workspaceQuery, setWorkspaceQuery] = useState("");
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const teamLaunchIntent = useTeamLaunchIntent();
   const engineLabel = getEngineLabel(selectedEngine);
   const selectedWorkspace = workspaces.find((workspace) => workspace.id === selectedWorkspaceId)
     ?? workspaces[0]
@@ -91,6 +96,15 @@ export function HomeChat({
       setWorkspaceQuery("");
     }
   }, [workspaceMenuOpen]);
+  useEffect(() => {
+    if (!teamLaunchIntent) return;
+    const timer = window.setTimeout(() => {
+      rootRef.current
+        ?.querySelector<HTMLElement>('textarea, [contenteditable="true"]')
+        ?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [teamLaunchIntent]);
 
   function handleWorkspaceSelect(workspaceId: string) {
     onSelectWorkspace(workspaceId);
@@ -105,7 +119,7 @@ export function HomeChat({
   }
 
   return (
-    <div className="home-chat">
+    <div className="home-chat" ref={rootRef}>
       <div className="home-chat-shell">
         <header className="home-chat-hero">
           <div
@@ -139,7 +153,7 @@ export function HomeChat({
                 title={selectedWorkspace.name}
               >
                 <div className="composer-branch-badge home-chat-workspace-select" title={selectedWorkspace.name}>
-                  <Popover open={workspaceMenuOpen} onOpenChange={setWorkspaceMenuOpen}>
+                    <Popover open={workspaceMenuOpen} onOpenChange={setWorkspaceMenuOpen}>
                     <PopoverTrigger asChild>
                       <button
                         type="button"
@@ -216,7 +230,7 @@ export function HomeChat({
                         </CommandList>
                       </Command>
                     </PopoverContent>
-                  </Popover>
+                    </Popover>
                 </div>
                 {branchControl?.branchName ? (
                   <ComposerBranchBadge {...branchControl} />

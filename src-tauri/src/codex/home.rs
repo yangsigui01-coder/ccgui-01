@@ -3,6 +3,9 @@ use std::path::PathBuf;
 
 use crate::types::WorkspaceEntry;
 
+const APP_DATA_DIR_NAME: &str = "com.zhukunpenglinyutong.ccgui";
+const CODEX_SQLITE_HOMES_DIR_NAME: &str = "codex-sqlite-homes";
+
 pub(crate) fn resolve_workspace_codex_home(
     entry: &WorkspaceEntry,
     parent_entry: Option<&WorkspaceEntry>,
@@ -41,6 +44,34 @@ pub(crate) fn resolve_default_codex_home() -> Option<PathBuf> {
         }
     }
     resolve_home_dir().map(|home| home.join(".codex"))
+}
+
+pub(crate) fn resolve_workspace_codex_sqlite_home(
+    workspace_id: &str,
+) -> Result<PathBuf, String> {
+    let app_data_dir = dirs::data_dir()
+        .ok_or_else(|| "Unable to resolve ccgui application data directory".to_string())?
+        .join(APP_DATA_DIR_NAME);
+    resolve_workspace_codex_sqlite_home_from_app_data(&app_data_dir, workspace_id)
+}
+
+fn resolve_workspace_codex_sqlite_home_from_app_data(
+    app_data_dir: &std::path::Path,
+    workspace_id: &str,
+) -> Result<PathBuf, String> {
+    let workspace_segment = workspace_id.trim();
+    if workspace_segment.is_empty()
+        || workspace_segment.len() > 128
+        || !workspace_segment
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return Err("Invalid workspace id for Codex SQLite runtime".to_string());
+    }
+
+    Ok(app_data_dir
+        .join(CODEX_SQLITE_HOMES_DIR_NAME)
+        .join(workspace_segment))
 }
 
 fn normalize_codex_home(value: &str) -> Option<PathBuf> {
@@ -291,6 +322,46 @@ mod tests {
         match prev_appdata {
             Some(value) => std::env::set_var("APPDATA", value),
             None => std::env::remove_var("APPDATA"),
+        }
+    }
+
+    #[test]
+    fn workspace_codex_sqlite_home_is_isolated_inside_app_data() {
+        let app_data_dir = PathBuf::from("/tmp/ccgui-app-data");
+
+        let first = resolve_workspace_codex_sqlite_home_from_app_data(
+            &app_data_dir,
+            "workspace-one",
+        )
+        .expect("first workspace sqlite home");
+        let second = resolve_workspace_codex_sqlite_home_from_app_data(
+            &app_data_dir,
+            "workspace-two",
+        )
+        .expect("second workspace sqlite home");
+
+        assert_eq!(
+            first,
+            app_data_dir
+                .join("codex-sqlite-homes")
+                .join("workspace-one")
+        );
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn workspace_codex_sqlite_home_rejects_unsafe_workspace_ids() {
+        let app_data_dir = PathBuf::from("/tmp/ccgui-app-data");
+
+        for workspace_id in ["", ".", "..", "../escape", "nested/workspace", "nested\\workspace"] {
+            assert!(
+                resolve_workspace_codex_sqlite_home_from_app_data(
+                    &app_data_dir,
+                    workspace_id,
+                )
+                .is_err(),
+                "workspace id should be rejected: {workspace_id:?}"
+            );
         }
     }
 }

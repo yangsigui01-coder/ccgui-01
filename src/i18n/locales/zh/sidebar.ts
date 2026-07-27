@@ -40,6 +40,7 @@ const sidebar = {
     pluginMarket: "插件市场",
     plugins: "市场",
     extensions: "拓展",
+    teamControlPlane: "员工团队",
     specHub: "Spec Hub",
     comingSoon: "即将推出",
     comingSoonMessage: "功能开发中，敬请期待",
